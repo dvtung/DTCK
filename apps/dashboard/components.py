@@ -27,9 +27,32 @@ SIGNAL_COLORS: dict[str, str] = {
 }
 
 
+SIGNAL_TEXT: dict[str, str] = {
+    "POSITIVE": "Tích cực",
+    "NEUTRAL": "Trung tính",
+    "NEGATIVE": "Tiêu cực",
+}
+
+SIGNAL_TONES: dict[str, str] = {
+    "POSITIVE": "up",
+    "NEUTRAL": "warn",
+    "NEGATIVE": "down",
+}
+
+
 def signal_label(signal: str) -> str:
     """Map a raw signal enum to a human-readable Vietnamese label."""
     return SIGNAL_LABELS.get(signal.upper(), signal)
+
+
+def signal_text(signal: str) -> str:
+    """Map a raw signal enum to a clean Vietnamese label without emoji."""
+    return SIGNAL_TEXT.get(str(signal or "").upper(), str(signal or ""))
+
+
+def signal_tone(signal: str) -> str:
+    """Map a raw signal enum to a semantic theme tone."""
+    return SIGNAL_TONES.get(str(signal or "").upper(), "neutral")
 
 
 def signal_color(signal: str) -> str:
@@ -215,6 +238,8 @@ def rag_doc_rows(docs: list[dict[str, Any]], limit: int = 10) -> list[dict[str, 
 
 __all__ = [
     "signal_label",
+    "signal_text",
+    "signal_tone",
     "signal_color",
     "format_price",
     "format_percent",

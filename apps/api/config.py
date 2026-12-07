@@ -20,9 +20,14 @@ class Settings(BaseSettings):
 
     # App
     app_name: str = "dtck-api"
+    environment: str = "development"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     log_level: str = "INFO"
+
+    # Rate limits (requests per minute per client IP on sensitive endpoints)
+    rate_limit_login_per_minute: int = 10
+    rate_limit_agent_per_minute: int = 10
 
     # API-key auth (spec §32, T015): when set, every POST/PUT/PATCH/DELETE
     # under /api/v1/ requires `Authorization: Bearer <key>`. Empty = disabled

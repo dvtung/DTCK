@@ -16,7 +16,12 @@ from fastapi.responses import PlainTextResponse
 
 from apps.api import metrics as app_metrics
 from apps.api.config import settings
-from apps.api.middleware import ApiKeyAuthMiddleware, MetricsMiddleware
+from apps.api.middleware import (
+    ApiKeyAuthMiddleware,
+    MetricsMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from apps.api.routers import (
     agents,
     auth,
@@ -37,15 +42,29 @@ from apps.api.routers import (
 logger = logging.getLogger("dtck.api")
 
 
+def validate_production_security() -> None:
+    """Fail closed when running in production without authentication secrets."""
+    if str(settings.environment).lower() != "production":
+        return
+    has_api_key = bool((settings.api_auth_key or "").strip())
+    has_jwt_secret = bool((settings.auth_jwt_secret or "").strip())
+    if not (has_api_key or has_jwt_secret):
+        raise RuntimeError(
+            "Production startup blocked: set API_AUTH_KEY and/or AUTH_JWT_SECRET "
+            "before exposing the API."
+        )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Startup: hydrate the ML model registry from the DB (T015b).
+    """Startup: validate prod security and hydrate the ML model registry (T015b).
 
     ``train-model`` mirrors entries into ``model_registry``; without this load
     the process registry would stay empty and ``/predictions`` would serve the
     deterministic stub forever.  Fail-soft by design (ADR-001): an unreachable
     database logs a warning and the API still boots.
     """
+    validate_production_security()
     try:
         from apps.api.db import database_is_ready, get_engine
         from src.ml.registry_store import hydrate_default_registry
@@ -60,6 +79,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+_is_prod = str(settings.environment).lower() == "production"
 app = FastAPI(
     title="DTCK AI Investment Platform",
     version="0.1.0",
@@ -67,8 +87,8 @@ app = FastAPI(
         "AI Investment Research & Decision Intelligence Platform "
         "(Vietnam Stock Market: HOSE / HNX / UPCOM)."
     ),
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
     lifespan=lifespan,
 )
 
@@ -77,14 +97,16 @@ if settings.cors_origins:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
 # Order matters: Starlette wraps the last-added middleware outermost, so the
-# metrics layer sits above auth and also counts rejected requests (spec §46).
+# metrics & security-headers layers sit above auth and rate-limiting.
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(ApiKeyAuthMiddleware)
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 for _router in (
     market.router,

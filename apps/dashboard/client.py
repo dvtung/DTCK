@@ -517,6 +517,18 @@ class MarketClient:
             return {"error": str(exc)}
 
     def get_email_preview_html(self) -> str:
+        try:
+            resp = httpx.get(
+                f"{self.base_url}/api/v1/notifications/preview-html",
+                headers=self._headers(),
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict) and data.get("html"):
+                return str(data["html"])
+        except (httpx.HTTPError, ValueError):
+            pass
         res = self._get("/api/v1/notifications/preview-html")
         return res.get("html", "") if isinstance(res, dict) else ""
 

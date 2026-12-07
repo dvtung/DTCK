@@ -15,6 +15,7 @@ Run:
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -40,6 +41,8 @@ from apps.dashboard.components import (
     rag_doc_rows,
     ranking_rows,
     signal_label,
+    signal_text,
+    signal_tone,
 )
 
 try:
@@ -53,7 +56,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-st.set_page_config(page_title="DTCK — AI Investment Platform", page_icon="📊", layout="wide")
+st.set_page_config(page_title="DTCK — AI Investment Platform", layout="wide")
 
 # --- Design system (T019) -------------------------------------------------
 # Registered once per rerun: the Plotly template keeps every chart on one
@@ -93,79 +96,228 @@ PAGE_ICONS: dict[str, str] = {
     "Lịch sử Worker": "clock",
 }
 
+#: Operational/admin pages — hidden in public Internet mode unless logged in as ADMIN.
+OPS_PAGES: tuple[str, ...] = (
+    "Quản lý Email",
+    "Sức khỏe hệ thống",
+    "Lịch sử Worker",
+)
+
+
+def is_public_mode() -> bool:
+    """Return True when DTCK_PUBLIC_MODE is enabled for Internet exposure."""
+    return os.getenv("DTCK_PUBLIC_MODE", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def visible_page_names(role: str | None, public_mode: bool) -> tuple[str, ...]:
+    """Filter out Ops/Admin pages for non-ADMIN users in public Internet mode."""
+    if not public_mode or str(role or "").upper() == "ADMIN":
+        return PAGE_NAMES
+    return tuple(p for p in PAGE_NAMES if p not in OPS_PAGES)
+
+
+if "auth_token" not in st.session_state:
+    st.session_state["auth_token"] = ""
+if "auth_email" not in st.session_state:
+    st.session_state["auth_email"] = ""
+if "auth_role" not in st.session_state:
+    st.session_state["auth_role"] = ""
+if "watchlist" not in st.session_state:
+    st.session_state["watchlist"] = ["FPT", "VCB", "HPG"]
+
+public_mode = is_public_mode()
+api_host = DEFAULT_BASE
+
+
+def render_login_gate() -> None:
+    """Dedicated first-page login screen; blocks access to dashboard until authenticated."""
+    st.markdown(
+        "<style>"
+        'section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] '
+        "{ display: none !important; }"
+        "</style>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        theme.app_bar(
+            "DTCK — Nền tảng Nghiên cứu & Hỗ trợ Quyết định Đầu tư",
+            "Thị trường Việt Nam (HOSE/HNX/UPCOM) · định lượng → dự đoán ML → luận giải AI "
+            "→ con người quyết định",
+            APP_VERSION,
+            chips=(theme.chip("Yêu cầu đăng nhập", "info", icon="lock"),),
+        ),
+        unsafe_allow_html=True,
+    )
+
+    left_col, right_col = st.columns([1.25, 1], gap="large")
+    with left_col:
+        st.markdown(
+            theme.page_header(
+                "Chào mừng đến với DTCK",
+                "Đăng nhập để truy cập bảng điều khiển phân tích định lượng, dự đoán ML, "
+                "chấm điểm chiến lược và luận giải AI kèm bằng chứng.",
+                icon="shield",
+                eyebrow="Cổng xác thực",
+            ),
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            theme.value_banner(
+                "Năng lực cốt lõi của nền tảng",
+                (
+                    (
+                        "bars",
+                        "1. Chấm điểm Định lượng (§12)",
+                        "Đánh giá đa yếu tố minh bạch trên toàn bộ VN30/VN100 theo dữ liệu lịch sử.",
+                    ),
+                    (
+                        "pulse",
+                        "2. Dự báo Xác suất ML (§26)",
+                        "Mô hình học máy hiệu chuẩn xác suất tăng 5 phiên & lợi nhuận kỳ vọng.",
+                    ),
+                    (
+                        "sparkle",
+                        "3. Luận giải AI & Bằng chứng (§19)",
+                        "Tổng hợp cơ hội, rủi ro gắn trích dẫn tin tức xác thực — không bịa số liệu.",
+                    ),
+                ),
+            ),
+            unsafe_allow_html=True,
+        )
+
+    with right_col:
+        with st.container(border=True):
+            st.subheader("Đăng nhập hệ thống")
+            st.caption("Sử dụng tài khoản được cấp để tiếp tục vào trang chủ.")
+            with st.form("login_form", clear_on_submit=False):
+                email = st.text_input(
+                    "Email", value="", placeholder="investor@company.com", key="login_email"
+                )
+                password = st.text_input(
+                    "Mật khẩu",
+                    value="",
+                    placeholder="Nhập mật khẩu",
+                    type="password",
+                    key="login_password",
+                )
+                submitted = st.form_submit_button(
+                    "Đăng nhập", type="primary", icon=":material/login:", width="stretch"
+                )
+                if submitted:
+                    if not email.strip() or not password:
+                        st.error("Vui lòng nhập đầy đủ Email và Mật khẩu.")
+                    else:
+                        auth_client = MarketClient(base_url=api_host)
+                        result = auth_client.login(email.strip(), password)
+                        if result.get("success"):
+                            user_info = (result.get("data") or {}).get("user") or {}
+                            st.session_state["auth_token"] = auth_client.token or ""
+                            st.session_state["auth_email"] = email.strip()
+                            st.session_state["auth_role"] = str(user_info.get("role") or "VIEWER")
+                            st.success("Đăng nhập thành công.")
+                            st.rerun()
+                        else:
+                            st.error("Đăng nhập thất bại: kiểm tra lại email hoặc mật khẩu.")
+
+    st.markdown(
+        theme.footer(
+            (("Bảo mật", "JWT Bearer"), ("Phiên bản", f"v{APP_VERSION}")),
+            "DTCK hỗ trợ quyết định cho con người — không đưa lời khuyên đầu tư (§3). "
+            "Số liệu do engine định lượng tất định tính; LLM không sinh số liệu tài chính.",
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+if not st.session_state["auth_token"]:
+    render_login_gate()
+    st.stop()
+
+
 with st.sidebar:
     st.markdown(
         theme.brand_html("DTCK", f"v{APP_VERSION}", "Nghiên cứu & Hỗ trợ Quyết định Đầu tư"),
         unsafe_allow_html=True,
     )
+    nav_options = visible_page_names(st.session_state.get("auth_role"), public_mode)
+
+    # Sync deep-link query params (?page=...&symbol=...) on initial load
+    qp_page = st.query_params.get("page")
+    if qp_page in nav_options and "nav_page" not in st.session_state:
+        st.session_state["nav_page"] = qp_page
+    qp_sym = st.query_params.get("symbol")
+    if qp_sym and "detail_symbol" not in st.session_state:
+        st.session_state["detail_symbol"] = str(qp_sym).strip().upper()
+
     st.markdown(theme.nav_title("Điều hướng"), unsafe_allow_html=True)
-    page = st.radio("Điều hướng", PAGE_NAMES, key="nav_page", label_visibility="collapsed")
+    page = st.radio("Điều hướng", nav_options, key="nav_page", label_visibility="collapsed")
+    st.query_params["page"] = page
 
     st.divider()
     st.markdown(theme.nav_title("Nguồn dữ liệu"), unsafe_allow_html=True)
-    # Default comes from the environment (compose sets API_HOST=http://api:8000);
-    # hardcoding localhost here used to make the container call itself, fail, and
-    # silently render the in-memory fixture — the "fake data" bug (T015b).
-    # JWT session (T016): keep the access token in session_state across reruns.
-    if "auth_token" not in st.session_state:
-        st.session_state["auth_token"] = ""
-    if "auth_email" not in st.session_state:
-        st.session_state["auth_email"] = ""
-    api_host = st.text_input("API host", value=DEFAULT_BASE, key="api_host")
+    # Base URL comes strictly from server env (DEFAULT_BASE) — never from user input
+    # to prevent Server-Side Request Forgery (SSRF) when exposed to the Internet.
     client = MarketClient(base_url=api_host, token=st.session_state["auth_token"] or None)
     ready = client.probe()
     kind, detail = client.source_badge()
     market_source = str(ready.get("market_source", "?"))
     if kind == "api":
+        status_note = "" if public_mode else f'<div class="dtck-brand__sub">{detail}</div>'
         st.markdown(
             theme.side_card("Chế độ đọc", f"DỮ LIỆU THẬT · {market_source}", tone="up")
-            + f'<div class="dtck-brand__sub">{detail}</div>',
+            + status_note,
             unsafe_allow_html=True,
         )
     else:
+        offline_note = "" if public_mode else f'<div class="dtck-brand__sub">{detail}</div>'
         st.markdown(
             theme.side_card("Chế độ đọc", "DỮ LIỆU MÔ PHỎNG · API offline", tone="down")
-            + f'<div class="dtck-brand__sub">{detail}</div>',
+            + offline_note,
             unsafe_allow_html=True,
         )
-    if st.button("Làm mới dữ liệu", type="primary", icon=":material/refresh:", width="stretch"):
-        st.cache_data.clear()
-        st.rerun()
+    if not public_mode or str(st.session_state.get("auth_role", "")).upper() == "ADMIN":
+        if st.button("Làm mới dữ liệu", type="primary", icon=":material/refresh:", width="stretch"):
+            st.cache_data.clear()
+            st.rerun()
 
-    # --- Login (T016): JWT via POST /api/v1/auth/login ----------------------
     st.divider()
     st.markdown(theme.nav_title("Tài khoản"), unsafe_allow_html=True)
-    if st.session_state["auth_token"]:
-        st.markdown(
-            theme.side_card("Đang đăng nhập", str(st.session_state["auth_email"]), tone="brand"),
-            unsafe_allow_html=True,
-        )
-        if st.button("Đăng xuất", key="logout", icon=":material/logout:", width="stretch"):
-            st.session_state["auth_token"] = ""
-            st.session_state["auth_email"] = ""
-            st.rerun()
-    else:
-        st.caption("Đăng nhập để chạy Phân tích AI & Backtest (JWT)")
-        with st.form("login_form", clear_on_submit=False):
-            email = st.text_input("Email", value="admin@dtck.local", key="login_email")
-            password = st.text_input(
-                "Mật khẩu", value="admin123", type="password", key="login_password"
-            )
-            submitted = st.form_submit_button(
-                "Đăng nhập", type="primary", icon=":material/login:", width="stretch"
-            )
-            if submitted:
-                result = client.login(email, password)
-                if result.get("success"):
-                    st.session_state["auth_token"] = client.token or ""
-                    st.session_state["auth_email"] = email
-                    st.success("Đăng nhập thành công.")
-                    st.rerun()
-                else:
-                    st.error(f"Đăng nhập thất bại: {result.get('error')}")
+    role_label = st.session_state.get("auth_role") or "USER"
+    st.markdown(
+        theme.side_card(
+            f"Đang đăng nhập ({role_label})",
+            str(st.session_state["auth_email"]),
+            tone="brand",
+        ),
+        unsafe_allow_html=True,
+    )
+    if st.button("Đăng xuất", key="logout", icon=":material/logout:", width="stretch"):
+        st.session_state["auth_token"] = ""
+        st.session_state["auth_email"] = ""
+        st.session_state["auth_role"] = ""
+        st.session_state.pop("nav_page", None)
+        st.rerun()
 
     st.divider()
-    st.caption("Tài liệu: `docs/DEPLOYMENT_vi.md` · `docs/api.html`")
+    st.markdown(theme.nav_title("Danh mục theo dõi"), unsafe_allow_html=True)
+    wl: list[str] = list(st.session_state.get("watchlist") or [])
+    if wl:
+        wl_pick = st.selectbox(
+            "Mã đang theo dõi", options=wl, key="sidebar_watchlist_pick", label_visibility="collapsed"
+        )
+        if st.button(
+            f"Mở {wl_pick}",
+            key="sidebar_watchlist_go",
+            icon=":material/trending_up:",
+            width="stretch",
+        ):
+            _navigate_to_symbol(wl_pick)
+    else:
+        st.caption("Chưa có mã nào trong danh mục theo dõi.")
+
+    if not public_mode:
+        st.divider()
+        st.caption("Tài liệu: `docs/DEPLOYMENT_vi.md` · `docs/api.html`")
 
 
 # ---------------------------------------------------------------------------
@@ -177,17 +329,20 @@ mode_chip = (
     if kind == "api"
     else theme.chip("DỮ LIỆU MÔ PHỎNG · API offline", "down", icon="alert")
 )
+appbar_chips: tuple[str, ...] = (mode_chip,)
+if not public_mode and str(st.session_state.get("auth_role", "")).upper() == "ADMIN":
+    appbar_chips = (
+        mode_chip,
+        theme.chip(f"Model: {deps.get('models', '?')}", "neutral", icon="layers"),
+        theme.chip(f"Tác tử: {deps.get('agents', '?')}", "neutral", icon="sparkle"),
+    )
 st.markdown(
     theme.app_bar(
         "DTCK — Nền tảng Nghiên cứu & Hỗ trợ Quyết định Đầu tư",
         "Thị trường Việt Nam (HOSE/HNX/UPCOM) · định lượng → dự đoán ML → luận giải AI "
         "→ con người quyết định",
         APP_VERSION,
-        chips=(
-            mode_chip,
-            theme.chip(f"Model: {deps.get('models', '?')}", "neutral", icon="layers"),
-            theme.chip(f"Tác tử: {deps.get('agents', '?')}", "neutral", icon="sparkle"),
-        ),
+        chips=appbar_chips,
     ),
     unsafe_allow_html=True,
 )
@@ -214,14 +369,26 @@ def _load_predictions(base_url: str, symbols: tuple[str, ...]) -> dict[str, dict
     return out
 
 
+def _navigate_to_symbol(symbol: str) -> None:
+    """Jump to Stock Detail for ``symbol`` and persist deep-link query params."""
+    sym = symbol.strip().upper()
+    if not sym:
+        return
+    st.session_state["detail_symbol"] = sym
+    st.session_state["nav_page"] = "Chi tiết mã"
+    st.query_params["page"] = "Chi tiết mã"
+    st.query_params["symbol"] = sym
+    st.rerun()
+
+
 def _decision_hint(signal: str, probability: float | None) -> str:
     """Deterministic decision-support label (không phải khuyến nghị đầu tư, §3)."""
     prob = probability if probability is not None else 0.5
     if signal == "POSITIVE" and prob >= 0.55:
-        return "🟢 Tín hiệu tích cực"
+        return "Tín hiệu tích cực"
     if signal == "NEGATIVE" or prob < 0.45:
-        return "🔴 Thận trọng"
-    return "🟡 Trung tính — theo dõi"
+        return "Thận trọng"
+    return "Trung tính — theo dõi"
 
 
 def page_market_overview() -> None:
@@ -231,13 +398,33 @@ def page_market_overview() -> None:
             "Đánh giá định lượng (§12), dự đoán ML (§26) và mức độ bằng chứng dữ liệu (§39).",
             icon=PAGE_ICONS["Tổng quan"],
             eyebrow="Bảng điều khiển trung tâm",
-            meta=(
-                theme.chip(f"Chế độ đọc: {market_source}", "neutral", icon="database"),
-                theme.chip(f"Model: {deps.get('models', '?')}", "neutral", icon="layers"),
-            ),
         ),
         unsafe_allow_html=True,
     )
+    if not st.session_state.get("auth_token"):
+        st.markdown(
+            theme.value_banner(
+                "Quy trình Hỗ trợ Quyết định Đầu tư Chuẩn hóa",
+                (
+                    (
+                        "bars",
+                        "1. Chấm điểm Định lượng (§12)",
+                        "Đánh giá đa yếu tố minh bạch trên toàn bộ VN30/VN100 theo dữ liệu lịch sử.",
+                    ),
+                    (
+                        "pulse",
+                        "2. Dự báo Xác suất ML (§26)",
+                        "Mô hình học máy hiệu chuẩn xác suất tăng 5 phiên & lợi nhuận kỳ vọng.",
+                    ),
+                    (
+                        "sparkle",
+                        "3. Luận giải AI & Bằng chứng (§19)",
+                        "Tổng hợp cơ hội, rủi ro gắn trích dẫn tin tức xác thực — không bịa số liệu.",
+                    ),
+                ),
+            ),
+            unsafe_allow_html=True,
+        )
     c = client
     indices = c.get_indices()
     breadth = c.get_breadth()
@@ -245,7 +432,7 @@ def page_market_overview() -> None:
     ranked = c.get_ranked()
 
     # --- KPI row -----------------------------------------------------------
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3, k4 = st.columns(4)
     with k1:
         if indices:
             ix = indices[0]
@@ -278,19 +465,19 @@ def page_market_overview() -> None:
             f"{int(breadth.get('advancers', 0)) - int(breadth.get('decliners', 0)):+d}",
         )
     with k3:
+        regime_name = str(regime.get("regime", "N/A"))
+        regime_conf = float(regime.get("confidence", 0) or 0)
         st.metric(
             "Chế độ thị trường",
-            str(regime.get("regime", "N/A")),
-            f"tin cậy {float(regime.get('confidence', 0)):.0%}",
+            regime_name,
+            f"tin cậy {regime_conf:.0%}" if regime_conf > 0 and regime_name != "UNKNOWN" else None,
         )
     with k4:
         st.metric("Mã đã chấm điểm", f"{len(ranked)}")
-    with k5:
-        st.metric("Model phục vụ", str(ready.get("dependencies", {}).get("models", "?")))
     st.caption(
         f"Ngày dữ liệu: {format_date(breadth.get('trade_date'))} · "
         f"chế độ đọc: {ready.get('market_source', '?')} · "
-        f"độ rộng tính từ {len(ranked)} mã VN30"
+        f"độ rộng tính từ {len(ranked)} mã"
     )
     st.divider()
 
@@ -332,14 +519,14 @@ def page_market_overview() -> None:
         bars = timeframe_bars.get(window)
         view = idx.tail(bars) if bars else idx
 
-        st.subheader(f"VNINDEX — nến ngày ({window})")
+        st.subheader(f"Diễn biến chỉ số VNINDEX ({window})")
         fig = make_subplots(
             rows=2,
             cols=1,
             shared_xaxes=True,
             row_heights=[0.72, 0.28],
             vertical_spacing=0.04,
-            subplot_titles=(f"VNINDEX — nến ngày ({window})", "Khối lượng"),
+            subplot_titles=("Giá đóng cửa / Nến ngày", "Khối lượng giao dịch"),
         )
         fig.add_trace(
             go.Candlestick(
@@ -386,6 +573,7 @@ def page_market_overview() -> None:
             col=1,
         )
         fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+        fig.update_xaxes(nticks=10, tickangle=0, row=2, col=1)
         fig.update_layout(**theme.chart_layout(520, xaxis_rangeslider_visible=False))
         st.plotly_chart(fig, width="stretch", theme=None, config=theme.PLOTLY_CONFIG)
         last_ix = idx.iloc[-1]
@@ -402,7 +590,7 @@ def page_market_overview() -> None:
         )
         d_ix[1].metric("MA20", format_price(float(last_ix["MA20"])))
         d_ix[2].metric("MA50", format_price(float(last_ix["MA50"])))
-        d_ix[3].metric("Ngày", format_date(last_ix["date"]))
+        d_ix[3].metric("Khối lượng", f"{float(last_ix['volume']):,.0f}")
     else:
         st.info("Chưa có dữ liệu VNINDEX — chạy `ingest --dataset index_prices`.")
     st.divider()
@@ -499,7 +687,7 @@ def page_market_overview() -> None:
                     "Hạng": r.get("rank"),
                     "Mã": sym,
                     "Điểm": r.get("overall_score"),
-                    "Tín hiệu": signal_label(str(r.get("signal") or "")),
+                    "Tín hiệu": signal_text(str(r.get("signal") or "")),
                     "P(tăng 5D)": round(float(prob), 3) if prob is not None else None,
                     "LN kỳ vọng": pred.get("expected_return"),
                     "Độ tin cậy": r.get("confidence"),
@@ -567,7 +755,7 @@ def page_market_overview() -> None:
                     x=[r.get("symbol") for r in top],
                     y=[float(r.get("overall_score") or 0) for r in top],
                     marker_color=colors,
-                    text=[signal_label(r.get("signal", "")) for r in top],
+                    text=[signal_text(r.get("signal", "")) for r in top],
                     textposition="outside",
                 )
             )
@@ -628,6 +816,18 @@ def page_screener() -> None:
         )
     ]
     st.caption(f"{len(rows)}/{len(stocks)} mã hiển thị")
+    if rows:
+        j1, j2 = st.columns([3, 1])
+        with j1:
+            jump_sym = st.selectbox(
+                "Xem chi tiết nhanh",
+                options=[str(r["Mã"]) for r in rows if r.get("Mã")],
+                key="screener_jump_sym",
+            )
+        with j2:
+            st.write("")
+            if st.button("Mở hồ sơ mã", key="screener_jump_btn", icon=":material/open_in_new:"):
+                _navigate_to_symbol(jump_sym)
     st.dataframe(
         pd.DataFrame(rows),
         column_config={
@@ -714,9 +914,20 @@ def page_rankings() -> None:
         by_signal = pd.Series([str(r.get("signal") or "NEUTRAL") for r in filtered])
         st.metric("Số mã hiển thị", str(len(filtered)))
         counts = by_signal.value_counts().to_dict()
-        st.write(
-            {signal_label(k): int(v) for k, v in sorted(counts.items(), key=lambda kv: -kv[1])}
+        pill_items = tuple(
+            (signal_text(k), str(int(v)), signal_tone(k))
+            for k, v in sorted(counts.items(), key=lambda kv: -kv[1])
         )
+        if pill_items:
+            st.markdown(theme.kpi_pill_row(pill_items), unsafe_allow_html=True)
+        if filtered:
+            rank_jump = st.selectbox(
+                "Mở nhanh hồ sơ mã",
+                options=[str(r["symbol"]) for r in filtered if r.get("symbol")],
+                key="rank_jump_sym",
+            )
+            if st.button("Xem chi tiết mã", key="rank_jump_btn", icon=":material/open_in_new:"):
+                _navigate_to_symbol(rank_jump)
 
     cols = [
         "rank",
@@ -729,8 +940,9 @@ def page_rankings() -> None:
         "price_vs_sma50",
         "confidence",
     ]
+    rank_df = pd.DataFrame(filtered)
     st.dataframe(
-        pd.DataFrame(filtered),
+        rank_df,
         column_order=cols,
         column_config={
             "rank": st.column_config.NumberColumn("Hạng", width="small"),
@@ -746,6 +958,15 @@ def page_rankings() -> None:
         hide_index=True,
         width="stretch",
     )
+    if not rank_df.empty:
+        st.download_button(
+            "Tải bảng xếp hạng (CSV)",
+            data=rank_df.to_csv(index=False).encode("utf-8-sig"),
+            file_name="dtck_rankings.csv",
+            mime="text/csv",
+            key="dl_rankings_csv",
+            icon=":material/download:",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -766,228 +987,266 @@ def page_stock_detail(symbol: str = "FPT") -> None:
     if not stock:
         st.error(f"Không tìm thấy mã {symbol}")
         return
-    st.subheader(f"{stock.get('company_name', symbol)}")
-    st.caption(f"Sàn: {stock.get('exchange')} · Ngành: {stock.get('industry')}")
+    h_left, h_right = st.columns([3, 1])
+    with h_left:
+        st.subheader(f"{stock.get('company_name', symbol)}")
+        st.caption(f"Sàn: {stock.get('exchange')} · Ngành: {stock.get('industry')}")
+    with h_right:
+        wl_list: list[str] = list(st.session_state.get("watchlist") or [])
+        in_wl = symbol in wl_list
+        if st.button(
+            "Bỏ theo dõi" if in_wl else "Thêm vào theo dõi",
+            key=f"wl_toggle_{symbol}",
+            icon=":material/bookmark_remove:" if in_wl else ":material/bookmark_add:",
+            width="stretch",
+        ):
+            if in_wl:
+                st.session_state["watchlist"] = [s for s in wl_list if s != symbol]
+            else:
+                st.session_state["watchlist"] = [*wl_list, symbol]
+            st.rerun()
 
-    # Ranking snapshot
-    ranking = c.get_ranking(symbol)
-    if ranking:
-        cols = st.columns([2, 1, 1])
-        with cols[0]:
-            st.metric("Điểm tổng", f"{float(ranking.get('overall_score') or 0):.1f}")
-        with cols[1]:
-            sig = ranking.get("signal", "NEUTRAL")
-            st.markdown(f"**Tín hiệu:** {signal_label(sig)}")
-        with cols[2]:
-            st.metric("Độ tin cậy", f"{float(ranking.get('confidence', 0)):.0%}")
-        contribs = contribution_rows(ranking)
-        if contribs:
-            cdf = pd.DataFrame(contribs)
-            fig = go.Figure(
-                data=[
-                    go.Bar(
-                        x=cdf["factor"],
-                        y=cdf["weighted"],
-                        marker_color=theme.COLORS["brand"],
-                    )
-                ]
+    tab_chart, tab_quant, tab_ai, tab_tech = st.tabs(
+        [
+            "Biểu đồ & Tổng quan",
+            "Định lượng & ML",
+            "Luận giải AI & Bằng chứng",
+            "Kỹ thuật & Định giá",
+        ]
+    )
+
+    with tab_chart:
+        prices = c.get_prices(symbol)
+        if prices:
+            pdf = price_dataframe(prices)
+            dfp = pd.DataFrame(pdf)
+            dfp["MA20"] = dfp["close"].rolling(20).mean()
+            dfp["MA50"] = dfp["close"].rolling(50).mean()
+            window = st.radio(
+                "Khoảng thời gian",
+                options=["6 tháng", "1 năm", "Toàn bộ (2 năm)"],
+                index=1,
+                horizontal=True,
+                key=f"range_{symbol}",
             )
-            fig.update_layout(
-                **theme.chart_layout(
-                    300, title="Đóng góp điểm số", xaxis_title="Hệ số", yaxis_title="Điểm số"
-                )
+            bars = {"6 tháng": 126, "1 năm": 252}.get(window)
+            view = dfp.tail(bars) if bars else dfp
+            fig = make_subplots(
+                rows=2,
+                cols=1,
+                shared_xaxes=True,
+                row_heights=[0.72, 0.28],
+                vertical_spacing=0.04,
+                subplot_titles=(f"{symbol} — nến ngày", "Khối lượng"),
             )
+            fig.add_trace(
+                go.Candlestick(
+                    x=view["date"],
+                    open=view["open"],
+                    high=view["high"],
+                    low=view["low"],
+                    close=view["close"],
+                    name=symbol,
+                    increasing_line_color=theme.COLORS["up"],
+                    decreasing_line_color=theme.COLORS["down"],
+                ),
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=view["date"],
+                    y=view["MA20"],
+                    name="MA20",
+                    line=dict(color=theme.CHART_MA20_COLOR, width=1.6),
+                ),
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=view["date"],
+                    y=view["MA50"],
+                    name="MA50",
+                    line=dict(color=theme.CHART_MA50_COLOR, width=1.6),
+                ),
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Bar(
+                    x=view["date"],
+                    y=view["volume"],
+                    name="KL",
+                    marker_color=theme.CHART_VOLUME_COLOR,
+                ),
+                row=2,
+                col=1,
+            )
+            fig.update_xaxes(nticks=10, tickangle=0, row=2, col=1)
+            fig.update_layout(**theme.chart_layout(520, xaxis_rangeslider_visible=False))
             st.plotly_chart(fig, width="stretch", theme=None, config=theme.PLOTLY_CONFIG)
-
-    # --- ML prediction + AI analysis ---------------------------------------
-    st.subheader("Dự đoán ML & đánh giá AI")
-    pred = c.get_prediction(symbol)
-    if pred and pred.get("probability_positive") is not None:
-        prob = float(pred["probability_positive"])
-        p_cols = st.columns(4)
-        p_cols[0].metric("P(tăng 5D)", f"{prob:.3f}")
-        p_cols[1].metric("Lợi nhuận kỳ vọng", f"{float(pred.get('expected_return') or 0):.4f}")
-        p_cols[2].metric("Độ tin cậy", f"{float(pred.get('confidence') or 0):.0%}")
-        p_cols[3].metric("Model", f"{pred.get('model_id')}@{pred.get('model_version')}")
-        st.progress(min(max(prob, 0.0), 1.0), text=f"Xác suất tăng: {prob:.1%}")
-    else:
-        st.info("Chưa có dự đoán ML cho mã này (cần model APPROVED trong registry).")
-
-    if st.button(
-        "Chạy phân tích AI (LLM + dữ liệu tool)",
-        key=f"ai_{symbol}",
-        type="primary",
-        icon=":material/psychology:",
-    ):
-        with st.spinner("Đang tổng hợp luận điểm đầu tư (có thể mất ~15 giây)…"):
-            analysis = c.analyze_symbol(symbol)
-        if analysis.get("error"):
-            st.error(f"Phân tích thất bại: {analysis['error']}")
-        else:
-            st.markdown("**Luận điểm đầu tư (thesis)**")
-            st.info(str(analysis.get("thesis") or "—"))
-            a_left, a_right = st.columns(2)
-            with a_left:
-                st.markdown("**Yếu tố hỗ trợ (catalysts)**")
-                for item in analysis.get("catalysts") or []:
-                    st.write(f"- {item}")
-            with a_right:
-                st.markdown("**Rủi ro (risks)**")
-                for item in analysis.get("risks") or []:
-                    st.write(f"- {item}")
-            st.caption(
-                f"Model suy luận: {analysis.get('model', '?')} · "
-                f"điểm/quant do engine tất định cung cấp, LLM không sửa số liệu."
+            last = view.iloc[-1]
+            d1 = st.columns(4)
+            d1[0].metric("Giá đóng cửa", format_price(last["close"]))
+            d1[1].metric(
+                "Cao / Thấp", f"{float(last['high']):,.0f} / {float(last['low']):,.0f}"
             )
+            d1[2].metric("Khối lượng", f"{float(last['volume']):,.0f}")
+            d1[3].metric("Ngày", format_date(last["date"]))
+        else:
+            st.info("Chưa có dữ liệu giá cho mã này.")
 
-    # Price chart
-    prices = c.get_prices(symbol)
-    if prices:
-        pdf = price_dataframe(prices)
-        dfp = pd.DataFrame(pdf)
-        dfp["MA20"] = dfp["close"].rolling(20).mean()
-        dfp["MA50"] = dfp["close"].rolling(50).mean()
-        st.subheader("Biểu đồ giá & khối lượng")
-        window = st.radio(
-            "Khoảng thời gian",
-            options=["6 tháng", "1 năm", "Toàn bộ (2 năm)"],
-            index=1,
-            horizontal=True,
-            key=f"range_{symbol}",
-        )
-        bars = {"6 tháng": 126, "1 năm": 252}.get(window)
-        view = dfp.tail(bars) if bars else dfp
-        fig = make_subplots(
-            rows=2,
-            cols=1,
-            shared_xaxes=True,
-            row_heights=[0.72, 0.28],
-            vertical_spacing=0.04,
-            subplot_titles=(f"{symbol} — nến ngày", "Khối lượng"),
-        )
-        fig.add_trace(
-            go.Candlestick(
-                x=view["date"],
-                open=view["open"],
-                high=view["high"],
-                low=view["low"],
-                close=view["close"],
-                name=symbol,
-                increasing_line_color=theme.COLORS["up"],
-                decreasing_line_color=theme.COLORS["down"],
-            ),
-            row=1,
-            col=1,
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=view["date"],
-                y=view["MA20"],
-                name="MA20",
-                line=dict(color=theme.CHART_MA20_COLOR, width=1.6),
-            ),
-            row=1,
-            col=1,
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=view["date"],
-                y=view["MA50"],
-                name="MA50",
-                line=dict(color=theme.CHART_MA50_COLOR, width=1.6),
-            ),
-            row=1,
-            col=1,
-        )
-        fig.add_trace(
-            go.Bar(
-                x=view["date"],
-                y=view["volume"],
-                name="KL",
-                marker_color=theme.CHART_VOLUME_COLOR,
-            ),
-            row=2,
-            col=1,
-        )
-        fig.update_layout(**theme.chart_layout(560, xaxis_rangeslider_visible=False))
-        st.plotly_chart(fig, width="stretch", theme=None, config=theme.PLOTLY_CONFIG)
-        last = view.iloc[-1]
-        d1 = st.columns(4)
-        d1[0].metric("Giá đóng cửa", format_price(last["close"]))
-        d1[1].metric("Cao / Thấp", f"{float(last['high']):,.0f} / {float(last['low']):,.0f}")
-        d1[2].metric("Khối lượng", f"{float(last['volume']):,.0f}")
-        d1[3].metric("Ngày", format_date(last["date"]))
+    with tab_quant:
+        ranking = c.get_ranking(symbol)
+        if ranking:
+            cols = st.columns([2, 1, 1])
+            with cols[0]:
+                st.metric("Điểm tổng", f"{float(ranking.get('overall_score') or 0):.1f}")
+            with cols[1]:
+                sig = str(ranking.get("signal", "NEUTRAL"))
+                st.markdown(
+                    theme.chip(signal_text(sig), signal_tone(sig), icon="pulse"),
+                    unsafe_allow_html=True,
+                )
+            with cols[2]:
+                st.metric("Độ tin cậy", f"{float(ranking.get('confidence', 0)):.0%}")
+            contribs = contribution_rows(ranking)
+            if contribs:
+                cdf = pd.DataFrame(contribs)
+                fig = go.Figure(
+                    data=[
+                        go.Bar(
+                            x=cdf["factor"],
+                            y=cdf["weighted"],
+                            marker_color=theme.COLORS["brand"],
+                        )
+                    ]
+                )
+                fig.update_layout(
+                    **theme.chart_layout(
+                        300, title="Đóng góp điểm số", xaxis_title="Hệ số", yaxis_title="Điểm số"
+                    )
+                )
+                st.plotly_chart(fig, width="stretch", theme=None, config=theme.PLOTLY_CONFIG)
 
-    # Indicators + valuation + quality
-    col_ind, col_val, col_qual = st.columns(3)
-    with col_ind:
-        inds = c.get_indicators(symbol)
-        if inds:
-            st.subheader("Chỉ báo Kỹ thuật")
-            ind_rows = [
-                {"Chỉ báo": k.upper(), "Giá trị": v} for k, v in indicator_dict(inds).items()
-            ]
+        st.subheader("Dự đoán ML (5 phiên tới)")
+        pred = c.get_prediction(symbol)
+        if pred and pred.get("probability_positive") is not None:
+            prob = float(pred["probability_positive"])
+            p_cols = st.columns(4)
+            p_cols[0].metric("P(tăng 5D)", f"{prob:.3f}")
+            p_cols[1].metric(
+                "Lợi nhuận kỳ vọng", f"{float(pred.get('expected_return') or 0):.4f}"
+            )
+            p_cols[2].metric("Độ tin cậy", f"{float(pred.get('confidence') or 0):.0%}")
+            p_cols[3].metric("Model", f"{pred.get('model_id')}@{pred.get('model_version')}")
+            st.progress(min(max(prob, 0.0), 1.0), text=f"Xác suất tăng: {prob:.1%}")
+        else:
+            st.info("Chưa có dự đoán ML cho mã này (cần model APPROVED trong registry).")
+
+    with tab_ai:
+        st.subheader("Phân tích luận điểm AI (LLM + dữ liệu tool)")
+        ai_state_key = f"ai_analysis_{symbol}"
+        if st.button(
+            "Chạy phân tích AI (LLM + dữ liệu tool)",
+            key=f"ai_{symbol}",
+            type="primary",
+            icon=":material/psychology:",
+        ):
+            with st.spinner("Đang tổng hợp luận điểm đầu tư (có thể mất ~15 giây)…"):
+                st.session_state[ai_state_key] = c.analyze_symbol(symbol)
+
+        analysis = st.session_state.get(ai_state_key)
+        if isinstance(analysis, dict) and analysis:
+            if analysis.get("error"):
+                st.error(f"Phân tích thất bại: {analysis['error']}")
+            else:
+                st.markdown("**Luận điểm đầu tư (thesis)**")
+                st.info(str(analysis.get("thesis") or "—"))
+                a_left, a_right = st.columns(2)
+                with a_left:
+                    st.markdown("**Yếu tố hỗ trợ (catalysts)**")
+                    for item in analysis.get("catalysts") or []:
+                        st.write(f"- {item}")
+                with a_right:
+                    st.markdown("**Rủi ro (risks)**")
+                    for item in analysis.get("risks") or []:
+                        st.write(f"- {item}")
+                st.caption(
+                    f"Model suy luận: {analysis.get('model', '?')} · "
+                    f"điểm/quant do engine tất định cung cấp, LLM không sửa số liệu."
+                )
+
+        st.divider()
+        st.subheader("Bằng chứng dữ liệu đáng tin cậy (§19)")
+        st.caption(
+            "Trích đoạn có nguồn + ngày đăng + độ tin cậy, truy xuất từ chỉ mục RAG "
+            "(kho tài liệu tin tức đã thu thập)."
+        )
+        evidence = c.get_evidence(query=f"{symbol} kết quả kinh doanh", symbol=symbol, top_k=5)
+        if evidence:
             st.dataframe(
-                pd.DataFrame(ind_rows),
+                pd.DataFrame(evidence_rows(evidence)),
                 column_config={
-                    "Giá trị": st.column_config.NumberColumn(format="%.2f"),
+                    "confidence": st.column_config.NumberColumn("Tin cậy", format="%.2f"),
+                    "snippet": st.column_config.TextColumn("Đoạn trích", width="large"),
                 },
                 hide_index=True,
                 width="stretch",
-                height=280,
-            )
-    with col_val:
-        val = c.get_valuation(symbol)
-        if val:
-            st.subheader("Định giá")
-            val_rows = [
-                {"Chỉ số": k.upper(), "Giá trị": val.get(k)}
-                for k in ("pe", "pb", "ev_ebitda", "dividend_yield", "peg")
-            ]
-            st.dataframe(
-                pd.DataFrame(val_rows),
-                column_config={"Giá trị": st.column_config.NumberColumn(format="%.2f")},
-                hide_index=True,
-                width="stretch",
-                height=280,
             )
         else:
-            st.caption("Chưa có dữ liệu định giá (cần bảng `valuation_daily`).")
-    with col_qual:
-        q = c.get_quality(symbol)
-        if q:
-            st.subheader("Chất lượng dữ liệu")
-            st.metric("Điểm tổng", f"{float(q.get('overall_score', 0)):.0f}/100")
-            if q.get("below_threshold"):
-                st.warning("Dưới ngưỡng chất lượng")
-            dims = quality_bar_labels(q)
-            if dims:
-                dfig = go.Figure(data=[go.Bar(x=list(dims.keys()), y=list(dims.values()))])
-                dfig.update_layout(
-                    **theme.chart_layout(200, title="6 chiều chất lượng", showlegend=False)
-                )
-                st.plotly_chart(dfig, width="stretch", theme=None, config=theme.PLOTLY_CONFIG)
+            st.info("Chưa tìm thấy bằng chứng cho mã này — chạy job tin tức để nạp thêm.")
 
-    # --- Evidence (§19) -----------------------------------------------------
-    st.divider()
-    st.subheader("Bằng chứng dữ liệu đáng tin cậy (§19)")
-    st.caption(
-        "Trích đoạn có nguồn + ngày đăng + độ tin cậy, truy xuất từ chỉ mục RAG "
-        "(kho tài liệu tin tức đã thu thập)."
-    )
-    evidence = c.get_evidence(query=f"{symbol} kết quả kinh doanh", symbol=symbol, top_k=5)
-    if evidence:
-        st.dataframe(
-            pd.DataFrame(evidence_rows(evidence)),
-            column_config={
-                "confidence": st.column_config.NumberColumn("Tin cậy", format="%.2f"),
-                "snippet": st.column_config.TextColumn("Đoạn trích", width="large"),
-            },
-            hide_index=True,
-            width="stretch",
-        )
-    else:
-        st.info("Chưa tìm thấy bằng chứng cho mã này — chạy job tin tức để nạp thêm.")
+    with tab_tech:
+        col_ind, col_val, col_qual = st.columns(3)
+        with col_ind:
+            inds = c.get_indicators(symbol)
+            if inds:
+                st.subheader("Chỉ báo Kỹ thuật")
+                ind_rows = [
+                    {"Chỉ báo": k.upper(), "Giá trị": v} for k, v in indicator_dict(inds).items()
+                ]
+                st.dataframe(
+                    pd.DataFrame(ind_rows),
+                    column_config={
+                        "Giá trị": st.column_config.NumberColumn(format="%.2f"),
+                    },
+                    hide_index=True,
+                    width="stretch",
+                    height=280,
+                )
+        with col_val:
+            val = c.get_valuation(symbol)
+            if val:
+                st.subheader("Định giá")
+                val_rows = [
+                    {"Chỉ số": k.upper(), "Giá trị": val.get(k)}
+                    for k in ("pe", "pb", "ev_ebitda", "dividend_yield", "peg")
+                ]
+                st.dataframe(
+                    pd.DataFrame(val_rows),
+                    column_config={"Giá trị": st.column_config.NumberColumn(format="%.2f")},
+                    hide_index=True,
+                    width="stretch",
+                    height=280,
+                )
+            else:
+                st.caption("Chưa có dữ liệu định giá (cần bảng `valuation_daily`).")
+        with col_qual:
+            q = c.get_quality(symbol)
+            if q:
+                st.subheader("Chất lượng dữ liệu")
+                st.metric("Điểm tổng", f"{float(q.get('overall_score', 0)):.0f}/100")
+                if q.get("below_threshold"):
+                    st.warning("Dưới ngưỡng chất lượng")
+                dims = quality_bar_labels(q)
+                if dims:
+                    dfig = go.Figure(data=[go.Bar(x=list(dims.keys()), y=list(dims.values()))])
+                    dfig.update_layout(
+                        **theme.chart_layout(200, title="6 chiều chất lượng", showlegend=False)
+                    )
+                    st.plotly_chart(dfig, width="stretch", theme=None, config=theme.PLOTLY_CONFIG)
 
 
 # ---------------------------------------------------------------------------
@@ -1262,9 +1521,9 @@ def page_health() -> None:
             {
                 "Thành phần": name,
                 "Trạng thái": str(state),
-                "Đánh giá": "🟢 OK"
+                "Đánh giá": "OK"
                 if str(state) not in ("unreachable", "unavailable", "offline-index-ready", "stub")
-                else "🟡 dự phòng",
+                else "Dự phòng",
             }
             for name, state in deps.items()
         ]
@@ -1531,11 +1790,13 @@ def page_email_notifications() -> None:
         st.divider()
         st.subheader("Bản xem trước nội dung Email HTML")
         preview_html = c.get_email_preview_html()
-        if preview_html:
+        if preview_html and "Preview fallback" not in preview_html:
             with st.expander("Xem trước giao diện email (HTML Preview)", expanded=True):
                 st.components.v1.html(preview_html, height=650, scrolling=True)
         else:
-            st.info("Chưa tải được bản xem trước.")
+            st.warning(
+                "Chưa tải được bản xem trước từ API (kiểm tra kết nối API hoặc đăng nhập lại)."
+            )
 
     with tab_recipients:
         st.subheader("Danh sách Email Nhận Báo Cáo Hằng Ngày")
@@ -1792,7 +2053,14 @@ def page_strategy_scores() -> None:
     # Distribution of grades (the decision a user actually cares about).
     grades = pd.Series([row.get("grade") or "—" for row in items])
     counts = grades.value_counts().to_dict()
-    st.write({g: int(counts[g]) for g in ["A", "B", "C", "D", "—"] if g in counts})
+    grade_tones = {"A": "up", "B": "brand", "C": "warn", "D": "down", "—": "neutral"}
+    grade_pills = tuple(
+        (f"Hạng {g}", f"{int(counts[g])} mã", grade_tones.get(g, "neutral"))
+        for g in ("A", "B", "C", "D", "—")
+        if g in counts
+    )
+    if grade_pills:
+        st.markdown(theme.kpi_pill_row(grade_pills), unsafe_allow_html=True)
 
     scored = [r for r in items if r.get("overall_score") is not None]
     if scored:
@@ -1847,8 +2115,9 @@ def page_strategy_scores() -> None:
         }
         for r in items
     ]
+    strat_df = pd.DataFrame(table)
     st.dataframe(
-        pd.DataFrame(table),
+        strat_df,
         column_config={
             "Mã": st.column_config.TextColumn("Mã", width="small"),
             "Giá hiện tại": st.column_config.NumberColumn("Giá hiện tại", format="%,.1f"),
@@ -1864,6 +2133,15 @@ def page_strategy_scores() -> None:
         hide_index=True,
         width="stretch",
     )
+    if not strat_df.empty:
+        st.download_button(
+            "Tải điểm chiến lược (CSV)",
+            data=strat_df.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"dtck_strategy_{profile}.csv",
+            mime="text/csv",
+            key="dl_strategy_csv",
+            icon=":material/download:",
+        )
 
     with st.expander("Giải thích nhóm chỉ số + lý do/rủi ro của một mã"):
         symbol = st.text_input("Mã", value=str(items[0]["symbol"]), key="strat_symbol")
@@ -1877,10 +2155,12 @@ def page_strategy_scores() -> None:
                 f"**{label}** — điểm {profile_row.get('overall_score')} · "
                 f"xếp hạng {profile_row.get('grade')}"
             )
-            st.write(
-                {g: (round(v, 1) if v is not None else None)
-                 for g, v in (profile_row.get("group_scores") or {}).items()}
+            group_pills = tuple(
+                (str(g), f"{v:.1f}" if v is not None else "—", "brand")
+                for g, v in (profile_row.get("group_scores") or {}).items()
             )
+            if group_pills:
+                st.markdown(theme.kpi_pill_row(group_pills), unsafe_allow_html=True)
             reasons = profile_row.get("reasons") or []
             risks = profile_row.get("risks") or []
             if reasons:

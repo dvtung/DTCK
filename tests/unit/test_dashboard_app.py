@@ -43,7 +43,11 @@ def app_test(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
         "dashboard",
         "app.py",
     )
-    return streamlit_testing.AppTest.from_file(app_file, default_timeout=30)
+    at = streamlit_testing.AppTest.from_file(app_file, default_timeout=30)
+    at.session_state["auth_token"] = "test-jwt-token"
+    at.session_state["auth_email"] = "admin@dtck.local"
+    at.session_state["auth_role"] = "ADMIN"
+    return at
 
 
 def test_dashboard_boots_without_exception(app_test) -> None:  # type: ignore[no-untyped-def]
@@ -67,14 +71,25 @@ def test_market_overview_exposes_decision_table(app_test) -> None:  # type: igno
     assert app_test.metric  # KPI row present
 
 
-def test_sidebar_shows_login_form_when_logged_out(app_test) -> None:  # type: ignore[no-untyped-def]
-    """T016: an unauthenticated sidebar renders the email/password login form."""
-    app_test.run()
-    assert not app_test.exception, [str(e) for e in app_test.exception]
-    labels = [f.label for f in app_test.sidebar.text_input]
+def test_login_gate_blocks_dashboard_when_logged_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unauthenticated visitor sees the dedicated Login Gate and no sidebar nav."""
+    monkeypatch.setenv("API_HOST", "http://127.0.0.1:9")
+    app_file = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "apps",
+        "dashboard",
+        "app.py",
+    )
+    at = streamlit_testing.AppTest.from_file(app_file, default_timeout=30)
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    labels = [f.label for f in at.text_input]
     assert "Email" in labels
     assert "Mật khẩu" in labels
-    assert any(b.label == "Đăng nhập" for b in app_test.sidebar.button)
+    assert any(b.label == "Đăng nhập" for b in at.button)
+    assert len(at.sidebar.radio) == 0
 
 
 def test_overview_renders_index_chart_and_movers_sections(app_test) -> None:  # type: ignore[no-untyped-def]
